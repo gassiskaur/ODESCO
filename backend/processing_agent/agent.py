@@ -65,11 +65,16 @@ def _derive_message_type(last_tool_name: str | None, last_tool_result: dict | No
     return "text"
 
 
-async def run_agent(session_id: str, user_message: str, forced_operation: str = "auto") -> dict:
+async def run_agent(
+    session_id: str,
+    user_message: str,
+    forced_operation: str = "auto",
+    project_context: str | None = None,
+) -> dict:
     start = time.monotonic()
 
     collection_id, collection_summary = await get_active_collection_summary(session_id)
-    system_prompt = build_system_prompt(forced_operation, collection_summary)
+    system_prompt = build_system_prompt(forced_operation, collection_summary, project_context)
     history_docs = await load_recent_messages(session_id)
     history = to_gemini_history(history_docs)
 

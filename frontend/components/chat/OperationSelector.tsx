@@ -39,30 +39,24 @@ export function OperationSelector({ value, onChange }: OperationSelectorProps) {
         onClick={() => setOpen((v) => !v)}
         aria-haspopup="listbox"
         aria-expanded={open}
-        className="flex min-h-[44px] items-center gap-2 border border-ink bg-offwhite px-3 font-sans text-xs uppercase tracking-widest hover:bg-neutral-100 transition-colors"
+        className="clay clay-lift flex min-h-[40px] items-center gap-2 rounded-full px-4 text-sm font-semibold"
       >
         {current.label}
-        <ChevronDown className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
+        <ChevronDown className={cn("h-4 w-4 transition-transform", open && "rotate-180")} strokeWidth={2.5} aria-hidden="true" />
       </button>
 
       {open && (
-        <ul
-          role="listbox"
-          className="absolute bottom-full z-20 mb-1 w-48 border border-ink bg-offwhite"
-        >
+        <ul role="listbox" className="clay absolute bottom-full z-20 mb-2 w-56 rounded-3xl p-2">
           {OPTIONS.map((option) => (
             <li key={option.value}>
               <button
                 type="button"
                 role="option"
                 aria-selected={option.value === value}
-                onClick={() => {
-                  onChange(option.value);
-                  setOpen(false);
-                }}
+                onClick={() => { onChange(option.value); setOpen(false); }}
                 className={cn(
-                  "block w-full min-h-[44px] px-3 text-left font-sans text-xs uppercase tracking-widest hover:bg-ink hover:text-offwhite transition-colors border-b border-muted last:border-b-0",
-                  option.value === value && "bg-neutral-100"
+                  "block min-h-[44px] w-full rounded-2xl px-4 text-left text-sm font-semibold transition-colors hover:bg-white/80",
+                  option.value === value && "bg-blush/40"
                 )}
               >
                 {option.label}

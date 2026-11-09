@@ -23,6 +23,10 @@ def users_collection():
     return get_db()["users"]
 
 
+def projects_collection():
+    return get_db()["projects"]
+
+
 def sessions_collection():
     return get_db()["research_sessions"]
 

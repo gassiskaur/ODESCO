@@ -16,11 +16,9 @@ export function MessageInput({ onSend, disabled }: MessageInputProps) {
   const [text, setText] = useState("");
   const [operation, setOperation] = useState<OperationType>("auto");
 
-  const { state: voiceState, error: voiceError, toggle: toggleVoice } = useVoiceRecorder(
-    (transcribed) => {
-      setText((prev) => (prev.trim() ? `${prev.trim()} ${transcribed}` : transcribed));
-    }
-  );
+  const { state: voiceState, error: voiceError, toggle: toggleVoice } = useVoiceRecorder((transcribed) => {
+    setText((prev) => (prev.trim() ? `${prev.trim()} ${transcribed}` : transcribed));
+  });
 
   function submit() {
     const trimmed = text.trim();
@@ -40,33 +38,26 @@ export function MessageInput({ onSend, disabled }: MessageInputProps) {
   const isTranscribing = voiceState === "transcribing";
 
   return (
-    <div className="border-t-4 border-ink bg-offwhite p-3 sm:p-4">
-      <div className="mb-2 flex items-center justify-between gap-2">
+    <div className="clay rounded-[32px] p-3 sm:p-4">
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <OperationSelector value={operation} onChange={setOperation} />
-        {voiceError && (
-          <span className="font-mono text-[10px] text-accent">{voiceError}</span>
-        )}
+        {voiceError && <span role="alert" className="rounded-full bg-blush/30 px-3 py-1 text-xs font-semibold">{voiceError}</span>}
       </div>
-      <div className="flex items-end gap-2 border border-ink bg-offwhite p-2">
+
+      <div className="field flex items-end gap-2 rounded-[28px] p-2">
         <button
           type="button"
           onClick={toggleVoice}
           disabled={disabled || isTranscribing}
           aria-label={isRecording ? "Stop recording" : "Start voice input"}
           className={cn(
-            "flex h-11 w-11 shrink-0 items-center justify-center border transition-all disabled:opacity-40",
-            isRecording
-              ? "border-accent bg-accent text-offwhite animate-pulse"
-              : "border-ink bg-offwhite hover:bg-neutral-100"
+            "clay clay-lift grid h-11 w-11 shrink-0 place-items-center rounded-full disabled:opacity-45",
+            isRecording && "clay-pink animate-pulse"
           )}
         >
-          {isTranscribing ? (
-            <Loader2 className="h-5 w-5 animate-spin" strokeWidth={1.5} />
-          ) : isRecording ? (
-            <Square className="h-4 w-4" strokeWidth={1.5} fill="currentColor" />
-          ) : (
-            <Mic className="h-5 w-5" strokeWidth={1.5} />
-          )}
+          {isTranscribing ? <Loader2 className="h-5 w-5 animate-spin" strokeWidth={2} />
+            : isRecording ? <Square className="h-4 w-4" strokeWidth={2} fill="currentColor" />
+            : <Mic className="h-5 w-5" strokeWidth={2} />}
         </button>
 
         <textarea
@@ -74,17 +65,19 @@ export function MessageInput({ onSend, disabled }: MessageInputProps) {
           onChange={(e) => setText(e.target.value)}
           onKeyDown={handleKeyDown}
           rows={1}
-          placeholder={isRecording ? "Listening…" : "Ask your research agent…"}
+          placeholder={isRecording ? "Listening…" : "Ask your agent…"}
+          aria-label="Message"
           disabled={disabled}
-          className="max-h-40 flex-1 resize-none bg-transparent px-2 py-2 font-body text-sm outline-none placeholder:text-neutral-500"
+          className="max-h-40 min-h-[44px] flex-1 resize-none bg-transparent px-2 py-3 text-[15px] outline-none placeholder:text-ink-soft"
         />
+
         <button
           onClick={submit}
           disabled={disabled || !text.trim()}
           aria-label="Send message"
-          className="flex h-11 w-11 shrink-0 items-center justify-center border border-ink bg-ink text-offwhite hover:bg-offwhite hover:text-ink transition-all disabled:opacity-40"
+          className="clay clay-pink clay-lift grid h-11 w-11 shrink-0 place-items-center rounded-full disabled:opacity-45"
         >
-          <ArrowUp className="h-5 w-5" strokeWidth={1.5} />
+          <ArrowUp className="h-5 w-5" strokeWidth={2.5} />
         </button>
       </div>
     </div>

@@ -8,6 +8,7 @@ import { Message } from "./Message";
 import { MessageInput } from "./MessageInput";
 import { SelectionTray } from "./SelectionTray";
 import { LoadingState } from "@/components/common/LoadingState";
+import { HeroCluster } from "@/components/common/Decor";
 
 function tempId() {
   return `temp_${Math.random().toString(36).slice(2)}`;
@@ -25,15 +26,9 @@ export function ChatWindow({ sessionId }: { sessionId: string }) {
     setLoadingHistory(true);
     researchApi
       .getMessages(sessionId)
-      .then((data) => {
-        if (!cancelled) setMessages(data);
-      })
-      .finally(() => {
-        if (!cancelled) setLoadingHistory(false);
-      });
-    return () => {
-      cancelled = true;
-    };
+      .then((data) => { if (!cancelled) setMessages(data); })
+      .finally(() => { if (!cancelled) setLoadingHistory(false); });
+    return () => { cancelled = true; };
   }, [sessionId]);
 
   useEffect(() => {
@@ -43,14 +38,8 @@ export function ChatWindow({ sessionId }: { sessionId: string }) {
   async function handleSend(text: string, operation: OperationType, selectedPapers?: string[]) {
     setError(null);
     const optimisticUser: ResearchMessage = {
-      id: tempId(),
-      session_id: sessionId,
-      role: "user",
-      message_type: "text",
-      content: text,
-      operation,
-      data: null,
-      created_at: new Date().toISOString(),
+      id: tempId(), session_id: sessionId, role: "user", message_type: "text",
+      content: text, operation, data: null, created_at: new Date().toISOString(),
     };
     setMessages((prev) => [...prev, optimisticUser]);
     setSending(true);
@@ -65,47 +54,43 @@ export function ChatWindow({ sessionId }: { sessionId: string }) {
   }
 
   function handleCompare(paperIds: string[], paperTitles: string[]) {
-    const text = `Compare the following papers based on their findings: ${paperTitles.join("; ")}`;
-    handleSend(text, "compare", paperIds);
+    handleSend(`Compare the following papers based on their findings: ${paperTitles.join("; ")}`, "compare", paperIds);
   }
 
   return (
     <SelectionProvider>
       <div className="flex h-full flex-col">
-        <div className="flex-1 overflow-y-auto px-4 py-6 sm:px-8">
+        <div className="flex-1 overflow-y-auto px-3 pb-4 pt-2 [mask-image:linear-gradient(to_bottom,transparent,black_20px)] sm:px-8">
           {loadingHistory && <LoadingState label="Opening the archive" />}
 
           {!loadingHistory && messages.length === 0 && (
-            <div className="mx-auto max-w-xl py-16 text-center">
-              <p className="font-serif text-3xl font-bold tracking-tight">
-                What are you researching today?
-              </p>
-              <p className="mt-3 font-body text-sm text-neutral-600">
-                Ask Odesco about a topic, an author, an institution, or a journal!
+            <div className="mx-auto flex max-w-xl flex-col items-center py-8 text-center sm:py-14">
+              <HeroCluster scale={0.55} />
+              <h2 className="mt-6 text-3xl font-extrabold sm:text-4xl">What are you researching today?</h2>
+              <p className="mt-3 text-base text-ink-soft">
+                Ask about a topic, an author, an institution or a journal. The agent searches OpenAlex
+                and keeps the whole conversation in context.
               </p>
             </div>
           )}
 
-          <div className="mx-auto flex max-w-3xl flex-col gap-4">
+          <div className="mx-auto flex max-w-3xl flex-col gap-5">
             {messages.map((message) => (
               <Message key={message.id} message={message} sessionId={sessionId} />
             ))}
-
             {sending && <LoadingState label="Consulting OpenAlex" />}
-
             {error && (
-              <p className="border-l-4 border-accent bg-neutral-100 px-3 py-2 font-mono text-xs text-neutral-700">
-                {error}
-              </p>
+              <p role="alert" className="rounded-2xl bg-blush/30 px-4 py-3 text-sm font-medium">{error}</p>
             )}
           </div>
           <div ref={bottomRef} />
         </div>
 
-        <SelectionTray onCompare={handleCompare} />
-
-        <div className="mx-auto w-full max-w-3xl">
-          <MessageInput onSend={handleSend} disabled={sending} />
+        <div className="px-3 pb-3 sm:px-6 sm:pb-5">
+          <div className="mx-auto flex w-full max-w-3xl flex-col gap-3">
+            <SelectionTray onCompare={handleCompare} />
+            <MessageInput onSend={handleSend} disabled={sending} />
+          </div>
         </div>
       </div>
     </SelectionProvider>

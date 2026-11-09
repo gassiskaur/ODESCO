@@ -11,28 +11,23 @@ interface AnalysisCardProps {
 
 export function AnalysisCard({ sessionId, collectionId, previews }: AnalysisCardProps) {
   const collectionPapers = useCollectionPapers(sessionId, collectionId);
-
   if (previews.length === 0) return null;
 
   const wantedIds = new Set(previews.map((p) => p.openalex_id));
   const papers = collectionPapers?.filter((p) => wantedIds.has(p.openalex_id));
 
   return (
-    <div className="mt-3 border border-ink bg-offwhite p-4">
-      <p className="mb-2 font-mono text-[10px] uppercase tracking-widest text-neutral-500">
-        Source{previews.length > 1 ? "s" : ""} analyzed &middot; abstract-level
+    <div className="clay clay-mint mt-4 rounded-3xl p-4">
+      <p className="mb-2 text-xs font-bold uppercase tracking-[0.14em]">
+        Source{previews.length > 1 ? "s" : ""} analysed &middot; abstract-level
       </p>
-      <ul className="flex flex-col gap-2">
+      <ul className="flex flex-col gap-1.5">
         {previews.map((preview) => {
           const full = papers?.find((p) => p.openalex_id === preview.openalex_id);
           return (
-            <li key={preview.openalex_id} className="font-body text-sm">
+            <li key={preview.openalex_id} className="text-sm">
               <span className="font-semibold">{preview.title}</span>
-              {full?.publication_year && (
-                <span className="ml-2 font-mono text-xs text-neutral-500">
-                  ({full.publication_year})
-                </span>
-              )}
+              {full?.publication_year && <span className="ml-2 font-medium">({full.publication_year})</span>}
             </li>
           );
         })}

@@ -66,6 +66,7 @@ class ResearchSession(BaseModel):
 
 class SessionCreate(BaseModel):
     title: Optional[str] = "New research session"
+    project_id: Optional[str] = None  # threads live inside a project
 
 
 # ---------- Messages ----------

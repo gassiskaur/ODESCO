@@ -3,10 +3,11 @@
 import { Moon, Sun } from "lucide-react";
 import { useTheme } from "@/lib/theme-context";
 
+// Not rendered anywhere yet: the clay design ships light-only. Re-enable together
+// with a dusk palette and <ThemeProvider> in app/layout.tsx.
 export function ThemeToggle() {
   const { theme, toggleTheme } = useTheme();
   const isDark = theme === "dark";
-
   return (
     <button
       type="button"
@@ -14,24 +15,14 @@ export function ThemeToggle() {
       aria-checked={isDark}
       aria-label={`Switch to ${isDark ? "light" : "dark"} mode`}
       onClick={toggleTheme}
-      className="flex min-h-[44px] w-full items-center justify-between gap-2 border border-ink bg-offwhite px-3 font-sans text-xs uppercase tracking-widest hover:bg-neutral-100 transition-colors"
+      className="clay clay-lift flex min-h-[44px] w-full items-center justify-between gap-2 rounded-full px-4 text-sm font-semibold"
     >
       <span className="flex items-center gap-2">
-        {isDark ? (
-          <Moon className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
-        ) : (
-          <Sun className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
-        )}
-        {isDark ? "Dark" : "Light"}
+        {isDark ? <Moon className="h-4 w-4" strokeWidth={2} /> : <Sun className="h-4 w-4" strokeWidth={2} />}
+        {isDark ? "Dusk" : "Light"}
       </span>
-
-      {/* physical switch track/knob */}
-      <span className="relative inline-flex h-5 w-9 shrink-0 items-center border border-ink">
-        <span
-          className={`h-full w-1/2 bg-ink transition-transform duration-150 ${
-            isDark ? "translate-x-full" : "translate-x-0"
-          }`}
-        />
+      <span className="clay-inset relative inline-flex h-6 w-11 shrink-0 items-center rounded-full p-0.5">
+        <span className={`orb block h-5 w-5 transition-transform duration-150 ${isDark ? "translate-x-5" : "translate-x-0"}`} />
       </span>
     </button>
   );

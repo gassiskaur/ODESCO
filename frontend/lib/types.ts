@@ -83,6 +83,7 @@ export interface ResearchMessage {
 export interface ResearchSession {
   id: string;
   user_id: string;
+  project_id?: string | null;
   title: string;
   created_at: string;
   updated_at: string;
@@ -103,4 +104,26 @@ export interface UserPublic {
   id: string;
   email: string;
   name?: string | null;
+}
+
+export type ProjectStatus = "active" | "completed" | "archived";
+
+export interface Project {
+  id: string;
+  title: string;
+  research_question: string;
+  deadline: string | null; // "YYYY-MM-DD" calendar date, no timezone
+  status: ProjectStatus;
+  is_unsorted: boolean;
+  session_count: number;
+  last_activity: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ProjectInput {
+  title: string;
+  research_question: string;
+  deadline: string | null;
+  status?: ProjectStatus;
 }

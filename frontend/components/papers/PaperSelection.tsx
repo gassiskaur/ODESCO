@@ -1,4 +1,5 @@
 import { Check } from "lucide-react";
+import { cn } from "@/lib/utils";
 
 interface PaperSelectionProps {
   checked: boolean;
@@ -14,9 +15,12 @@ export function PaperSelection({ checked, onToggle, label }: PaperSelectionProps
       aria-checked={checked}
       aria-label={`Select "${label}" for comparison`}
       onClick={onToggle}
-      className="flex h-11 w-11 shrink-0 items-center justify-center border border-ink bg-offwhite hover:bg-neutral-100 transition-colors"
+      className={cn(
+        "grid h-11 w-11 shrink-0 place-items-center rounded-2xl transition-all",
+        checked ? "clay clay-pink" : "field hover:bg-white"
+      )}
     >
-      {checked && <Check className="h-5 w-5 text-accent" strokeWidth={2} />}
+      {checked && <Check className="h-5 w-5" strokeWidth={3} />}
     </button>
   );
 }

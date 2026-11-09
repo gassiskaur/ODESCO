@@ -1,13 +1,15 @@
 from datetime import datetime, timezone
 import logging
+from typing import Optional
 
-from bson import ObjectId
 from fastapi import APIRouter, Depends, HTTPException, status
 
 from auth.dependencies import get_current_user
-from db import collections_collection, messages_collection, sessions_collection
+from db import collections_collection, messages_collection, projects_collection, sessions_collection
 from models.schemas import MessageCreate, SessionCreate
 from processing_agent.agent import run_agent
+from routes.project_routes import require_project
+from routes.utils import to_object_id
 
 logger = logging.getLogger(__name__)
 
@@ -22,9 +24,12 @@ def _serialize(doc: dict) -> dict:
 
 @router.post("")
 async def create_session(payload: SessionCreate, user: dict = Depends(get_current_user)):
+    if payload.project_id:
+        await require_project(payload.project_id, user)  # 404 unless it's the caller's own project
     now = datetime.now(timezone.utc)
     doc = {
         "user_id": user["id"],
+        "project_id": payload.project_id,
         "title": payload.title or "New research session",
         "created_at": now,
         "updated_at": now,
@@ -35,27 +40,47 @@ async def create_session(payload: SessionCreate, user: dict = Depends(get_curren
 
 
 @router.get("")
-async def list_sessions(user: dict = Depends(get_current_user)):
-    cursor = sessions_collection().find({"user_id": user["id"]}).sort("updated_at", -1)
+async def list_sessions(project_id: Optional[str] = None, user: dict = Depends(get_current_user)):
+    query: dict = {"user_id": user["id"]}
+    if project_id:
+        query["project_id"] = project_id
+    cursor = sessions_collection().find(query).sort("updated_at", -1)
     return [_serialize(doc) async for doc in cursor]
 
 
 @router.delete("/{session_id}")
 async def delete_session(session_id: str, user: dict = Depends(get_current_user)):
-    session = await sessions_collection().find_one({"_id": ObjectId(session_id), "user_id": user["id"]})
+    session = await sessions_collection().find_one({"_id": to_object_id(session_id, "Session"), "user_id": user["id"]})
     if not session:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Session not found")
-    await sessions_collection().delete_one({"_id": ObjectId(session_id)})
+    await sessions_collection().delete_one({"_id": session["_id"]})
     await messages_collection().delete_many({"session_id": session_id})
     await collections_collection().delete_many({"session_id": session_id})
     return {"status": "deleted"}
 
 
 async def _require_session(session_id: str, user: dict) -> dict:
-    session = await sessions_collection().find_one({"_id": ObjectId(session_id), "user_id": user["id"]})
+    session = await sessions_collection().find_one({"_id": to_object_id(session_id, "Session"), "user_id": user["id"]})
     if not session:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Session not found")
     return session
+
+
+async def _project_context(session: dict, user: dict) -> Optional[str]:
+    """Short plain-text summary of the thread's project, fed to the agent. None for
+    the auto-created Unsorted bucket or legacy threads (nothing meaningful to say)."""
+    project_id = session.get("project_id")
+    if not project_id:
+        return None
+    project = await projects_collection().find_one({"_id": to_object_id(project_id, "Project"), "user_id": user["id"]})
+    if not project or project.get("system") == "unsorted":
+        return None
+    lines = [f"Title: {project['title']}"]
+    if project.get("research_question"):
+        lines.append(f"Research question: {project['research_question']}")
+    if project.get("deadline"):
+        lines.append(f"Deadline: {project['deadline']}")
+    return "\n".join(lines)
 
 
 @router.get("/{session_id}/messages")
@@ -72,7 +97,8 @@ async def get_messages(session_id: str, limit: int = 50, user: dict = Depends(ge
 
 @router.post("/{session_id}/messages")
 async def post_message(session_id: str, payload: MessageCreate, user: dict = Depends(get_current_user)):
-    await _require_session(session_id, user)
+    session = await _require_session(session_id, user)
+    project_context = await _project_context(session, user)
 
     user_doc = {
         "session_id": session_id,
@@ -86,7 +112,9 @@ async def post_message(session_id: str, payload: MessageCreate, user: dict = Dep
     await messages_collection().insert_one(user_doc)
 
     try:
-        agent_result = await run_agent(session_id, payload.message, forced_operation=payload.operation)
+        agent_result = await run_agent(
+            session_id, payload.message, forced_operation=payload.operation, project_context=project_context
+        )
     except Exception:
         logger.exception("Agent run failed for session %s", session_id)
         agent_result = {
@@ -112,7 +140,7 @@ async def post_message(session_id: str, payload: MessageCreate, user: dict = Dep
     agent_doc["_id"] = result.inserted_id
 
     await sessions_collection().update_one(
-        {"_id": ObjectId(session_id)},
+        {"_id": session["_id"]},
         {"$set": {"updated_at": datetime.now(timezone.utc)}},
     )
 

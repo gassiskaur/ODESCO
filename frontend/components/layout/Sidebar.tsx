@@ -1,118 +1,93 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { useRouter, useParams } from "next/navigation";
-import { Plus, Trash2 } from "lucide-react";
-import { researchApi } from "@/lib/api-client";
-import type { ResearchSession } from "@/lib/types";
+import Link from "next/link";
+import { useParams, useRouter } from "next/navigation";
+import { ChevronLeft, Plus, Trash2 } from "lucide-react";
+import { projectsApi, researchApi } from "@/lib/api-client";
+import type { Project, ResearchSession } from "@/lib/types";
+import { relativeDay } from "@/lib/format";
 import { cn } from "@/lib/utils";
-import { ThemeToggle } from "@/components/common/ThemeToggle";
+import { Button } from "@/components/common/Button";
+import { DeadlineBadge } from "@/components/projects/DeadlineBadge";
 
-function relativeDay(iso: string): string {
-  const date = new Date(iso);
-  const days = Math.floor((Date.now() - date.getTime()) / 86400000);
-  if (days <= 0) return "Today";
-  if (days === 1) return "Yesterday";
-  if (days < 7) return `${days} days ago`;
-  return date.toLocaleDateString("en-US", { month: "short", day: "numeric" });
-}
-
-export function Sidebar() {
-  const [sessions, setSessions] = useState<ResearchSession[]>([]);
+export function Sidebar({ projectId, onNavigate }: { projectId: string; onNavigate?: () => void }) {
+  const [project, setProject] = useState<Project | null>(null);
+  const [threads, setThreads] = useState<ResearchSession[]>([]);
   const [loading, setLoading] = useState(true);
   const router = useRouter();
   const params = useParams();
   const activeId = params?.sessionId as string | undefined;
 
-  async function loadSessions() {
-    setLoading(true);
-    try {
-      const data = await researchApi.listSessions();
-      setSessions(data);
-    } finally {
-      setLoading(false);
-    }
-  }
-
   useEffect(() => {
-    loadSessions();
-  }, []);
+    let cancelled = false;
+    Promise.all([projectsApi.get(projectId), researchApi.listSessions(projectId)])
+      .then(([p, t]) => { if (!cancelled) { setProject(p); setThreads(t); } })
+      .catch(() => { if (!cancelled) router.replace("/projects"); })
+      .finally(() => { if (!cancelled) setLoading(false); });
+    return () => { cancelled = true; };
+  }, [projectId, router]);
 
-  async function handleNewSession() {
-    const session = await researchApi.createSession("New research session");
-    setSessions((prev) => [session, ...prev]);
-    router.push(`/sessions/${session.id}`);
+  async function handleNewThread() {
+    const thread = await researchApi.createSession("New thread", projectId);
+    setThreads((prev) => [thread, ...prev]);
+    onNavigate?.();
+    router.push(`/projects/${projectId}/sessions/${thread.id}`);
   }
 
-  async function handleDelete(e: React.MouseEvent, sessionId: string) {
-    e.stopPropagation();
-    e.preventDefault();
-    if (!confirm("Delete this research session? This cannot be undone.")) return;
-    await researchApi.deleteSession(sessionId);
-    setSessions((prev) => prev.filter((s) => s.id !== sessionId));
-    if (activeId === sessionId) router.push("/");
+  async function handleDelete(threadId: string) {
+    if (!confirm("Delete this thread and its messages? This cannot be undone.")) return;
+    await researchApi.deleteSession(threadId);
+    setThreads((prev) => prev.filter((t) => t.id !== threadId));
+    if (activeId === threadId) router.push(`/projects/${projectId}`); // lands on another thread or starts a new one
   }
 
   return (
-    <aside className="flex h-full w-full flex-col border-r border-ink bg-offwhite">
-      <div className="border-b border-ink p-4">
-        <button
-          onClick={handleNewSession}
-          className="flex min-h-[44px] w-full items-center justify-center gap-2 border border-ink bg-ink font-sans text-xs uppercase tracking-widest text-offwhite hover:bg-offwhite hover:text-ink transition-all"
-        >
-          <Plus className="h-4 w-4" strokeWidth={1.5} />
-          New Research
-        </button>
+    <aside className="clay flex h-full w-full flex-col rounded-panel p-4">
+      <Link href="/projects" onClick={onNavigate} className="inline-flex min-h-[44px] items-center gap-1 self-start rounded-full pr-4 text-sm font-semibold hover:bg-white/70">
+        <ChevronLeft className="h-5 w-5" strokeWidth={2.5} /> All projects
+      </Link>
+
+      <div className="clay clay-lilac mt-2 rounded-3xl p-4">
+        {project ? (
+          <>
+            <h2 className="text-xl font-extrabold leading-tight">{project.title}</h2>
+            <DeadlineBadge deadline={project.deadline} status={project.status} className="mt-3" />
+            {project.research_question && <p className="mt-3 line-clamp-4 text-sm font-medium">{project.research_question}</p>}
+          </>
+        ) : (
+          <p className="text-sm font-medium">Loading project&hellip;</p>
+        )}
       </div>
 
-      <nav className="flex-1 overflow-y-auto" aria-label="Research sessions">
-        <p className="border-b border-muted px-4 py-2 font-mono text-[10px] uppercase tracking-widest text-neutral-500">
-          Sessions
-        </p>
-        {loading && (
-          <p className="p-4 font-mono text-xs text-neutral-500">Loading&hellip;</p>
-        )}
-        {!loading && sessions.length === 0 && (
-          <p className="p-4 font-body text-sm text-neutral-600">
-            No research sessions yet. Start one above.
-          </p>
-        )}
-        <ul>
-          {sessions.map((session) => (
-            <li key={session.id} className="border-b border-muted">
-              <a
-                href={`/sessions/${session.id}`}
-                onClick={(e) => {
-                  e.preventDefault();
-                  router.push(`/sessions/${session.id}`);
-                }}
-                className={cn(
-                  "group flex items-center justify-between gap-2 px-4 py-3 hover:bg-neutral-100 transition-colors",
-                  activeId === session.id && "bg-neutral-100"
-                )}
-              >
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate font-body text-sm">{session.title}</span>
-                  <span className="block font-mono text-[10px] uppercase tracking-widest text-neutral-500">
-                    {relativeDay(session.updated_at)}
-                  </span>
-                </span>
-                <button
-                  onClick={(e) => handleDelete(e, session.id)}
-                  aria-label={`Delete session ${session.title}`}
-                  className="hidden h-8 w-8 shrink-0 items-center justify-center border border-transparent hover:border-ink group-hover:flex"
-                >
-                  <Trash2 className="h-4 w-4" strokeWidth={1.5} />
+      <Button onClick={handleNewThread} className="mt-4 w-full">
+        <Plus className="h-4 w-4" strokeWidth={2.5} /> New thread
+      </Button>
+
+      <p className="px-2 pb-2 pt-5 text-xs font-bold uppercase tracking-[0.16em] text-ink-soft">Threads</p>
+
+      <nav className="-mx-1 min-h-0 flex-1 overflow-y-auto px-1 pb-1" aria-label="Project threads">
+        {loading && <p className="px-2 text-sm text-ink-soft">Loading&hellip;</p>}
+        {!loading && threads.length === 0 && <p className="px-2 text-sm text-ink-soft">No threads yet.</p>}
+        <ul className="flex flex-col gap-2">
+          {threads.map((t) => {
+            const active = activeId === t.id;
+            return (
+              <li key={t.id} className="group relative">
+                <Link href={`/projects/${projectId}/sessions/${t.id}`} onClick={onNavigate} aria-current={active ? "page" : undefined}
+                  className={cn("block rounded-2xl px-4 py-3 pr-12 transition-colors", active ? "clay clay-pink" : "hover:bg-white/70")}>
+                  <span className="block truncate text-sm font-semibold">{t.title}</span>
+                  <span className={cn("block text-xs", active ? "text-ink" : "text-ink-soft")}>{relativeDay(t.updated_at)}</span>
+                </Link>
+                <button onClick={() => handleDelete(t.id)} aria-label={`Delete thread ${t.title}`}
+                  className="absolute right-2 top-1/2 grid h-9 w-9 -translate-y-1/2 place-items-center rounded-full opacity-100 transition hover:bg-white/80 focus-visible:opacity-100 md:opacity-0 md:group-hover:opacity-100">
+                  <Trash2 className="h-4 w-4" strokeWidth={2} />
                 </button>
-              </a>
-            </li>
-          ))}
+              </li>
+            );
+          })}
         </ul>
       </nav>
-
-      <div className="border-t border-ink p-4">
-        <ThemeToggle />
-      </div>
     </aside>
   );
 }

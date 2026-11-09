@@ -4,6 +4,7 @@ import { useState, type FormEvent } from "react";
 import Link from "next/link";
 import { useAuth } from "@/lib/auth-context";
 import { Button } from "@/components/common/Button";
+import { AuthShell, FormField } from "@/components/auth/AuthShell";
 import { ApiError } from "@/lib/api-client";
 
 export default function LoginPage() {
@@ -27,54 +28,19 @@ export default function LoginPage() {
   }
 
   return (
-    <div className="flex min-h-dvh items-center justify-center bg-offwhite px-4">
-      <div className="w-full max-w-sm border border-ink p-8">
-        <p className="mb-1 font-mono text-[10px] uppercase tracking-widest text-neutral-500">
-          Vol. 1 &middot; Research Agent
-        </p>
-        <h1 className="mb-6 font-serif text-3xl font-black tracking-tighter">Sign in</h1>
-
-        <form onSubmit={handleSubmit} className="flex flex-col gap-5">
-          <label className="block">
-            <span className="mb-1 block font-mono text-[10px] uppercase tracking-widest text-neutral-500">
-              Email
-            </span>
-            <input
-              type="email"
-              required
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              className="w-full border-b-2 border-ink bg-transparent px-1 py-2 font-mono text-sm outline-none focus-visible:bg-[#F0F0F0]"
-            />
-          </label>
-
-          <label className="block">
-            <span className="mb-1 block font-mono text-[10px] uppercase tracking-widest text-neutral-500">
-              Password
-            </span>
-            <input
-              type="password"
-              required
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              className="w-full border-b-2 border-ink bg-transparent px-1 py-2 font-mono text-sm outline-none focus-visible:bg-[#F0F0F0]"
-            />
-          </label>
-
-          {error && <p className="font-mono text-xs text-accent">{error}</p>}
-
-          <Button type="submit" disabled={submitting} className="w-full">
-            {submitting ? "Signing in…" : "Sign in"}
-          </Button>
-        </form>
-
-        <p className="mt-6 font-body text-sm text-neutral-600">
-          New here?{" "}
-          <Link href="/register" className="text-ink underline-offset-4 decoration-2 decoration-accent hover:underline">
-            Create an account
-          </Link>
-        </p>
-      </div>
-    </div>
+    <AuthShell
+      title="Welcome back"
+      subtitle="Sign in to pick up your research where you left off."
+      footer={<>New here? <Link href="/register" className="font-semibold text-ink underline decoration-blush-deep decoration-2 underline-offset-4 hover:decoration-ink">Create an account</Link></>}
+    >
+      <form onSubmit={handleSubmit} className="flex flex-col gap-5">
+        <FormField label="Email" type="email" required autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} />
+        <FormField label="Password" type="password" required autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} />
+        {error && <p role="alert" className="rounded-2xl bg-blush/30 px-4 py-3 text-sm font-medium">{error}</p>}
+        <Button type="submit" disabled={submitting} className="w-full">
+          {submitting ? "Signing in…" : "Sign in"}
+        </Button>
+      </form>
+    </AuthShell>
   );
 }

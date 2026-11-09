@@ -10,18 +10,15 @@ export function AuthGuard({ children }: { children: ReactNode }) {
   const router = useRouter();
 
   useEffect(() => {
-    if (!loading && !user) {
-      router.replace("/login");
-    }
+    if (!loading && !user) router.replace("/login");
   }, [loading, user, router]);
 
   if (loading || !user) {
     return (
-      <div className="flex h-dvh items-center justify-center bg-offwhite">
+      <div className="flex h-dvh items-center justify-center">
         <LoadingState label="Checking your credentials" />
       </div>
     );
   }
-
   return <>{children}</>;
 }

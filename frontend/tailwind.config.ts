@@ -1,40 +1,32 @@
 import type { Config } from "tailwindcss";
 
+// Soft 3D pastel ("clay") design system. Colours are plain hex tokens; the
+// depth effects (layered shadows, inner highlights, gradients) live in the
+// .clay* classes in app/globals.css so they are defined once.
 const config: Config = {
   darkMode: "class",
-  content: [
-    "./app/**/*.{ts,tsx}",
-    "./components/**/*.{ts,tsx}",
-    "./lib/**/*.{ts,tsx}",
-  ],
+  content: ["./app/**/*.{ts,tsx}", "./components/**/*.{ts,tsx}", "./lib/**/*.{ts,tsx}"],
   theme: {
     extend: {
       colors: {
-        ink: "rgb(var(--color-ink) / <alpha-value>)",
-        offwhite: "rgb(var(--color-offwhite) / <alpha-value>)",
-        muted: "rgb(var(--color-muted) / <alpha-value>)",
-        accent: "rgb(var(--color-accent) / <alpha-value>)",
-        neutral: {
-          100: "rgb(var(--color-neutral-100) / <alpha-value>)",
-          200: "rgb(var(--color-neutral-200) / <alpha-value>)",
-          400: "rgb(var(--color-neutral-400) / <alpha-value>)",
-          500: "rgb(var(--color-neutral-500) / <alpha-value>)",
-          600: "rgb(var(--color-neutral-600) / <alpha-value>)",
-          700: "rgb(var(--color-neutral-700) / <alpha-value>)",
-        },
+        ink: "#342D37",          // charcoal - ALL text on pastel surfaces
+        "ink-soft": "#5E5563",   // secondary text
+        surface: "#FFFCF6",      // warm ivory
+        canvas: "#F0EFFA",       // pale page background
+        blush: { DEFAULT: "#F3A1CA", deep: "#E98AB9" },
+        lilac: "#DCC8F5",
+        mint: "#B9EAD8",
+        powder: "#B9DDF5",
+        butter: "#F8E6A5",
       },
       fontFamily: {
-        serif: ["'Playfair Display'", "Times New Roman", "serif"],
-        body: ["'Lora'", "Georgia", "serif"],
-        sans: ["'Inter'", "Helvetica Neue", "sans-serif"],
-        mono: ["'JetBrains Mono'", "Courier New", "monospace"],
+        sans: ['"Plus Jakarta Sans Variable"', "ui-sans-serif", "system-ui", "sans-serif"],
       },
-      borderRadius: {
-        none: "0px",
-        DEFAULT: "0px",
-      },
+      borderRadius: { card: "28px", panel: "36px" },
       boxShadow: {
-        hard: "4px 4px 0px 0px rgb(var(--color-ink))",
+        clay: "var(--shadow-clay)",
+        "clay-sm": "var(--shadow-clay-sm)",
+        inset: "var(--shadow-inset)",
       },
     },
   },

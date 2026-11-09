@@ -1,0 +1,4 @@
+-r requirements.txt
+mongomock-motor
+pytest
+pytest-asyncio

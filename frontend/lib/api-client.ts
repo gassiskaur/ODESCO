@@ -4,6 +4,8 @@ import type {
   ResearchCollection,
   ResearchMessage,
   ResearchSession,
+  Project,
+  ProjectInput,
   UserPublic,
 } from "./types";
 
@@ -81,12 +83,13 @@ export const authApi = {
 // ---------- Sessions / Messages / Collections ----------
 
 export const researchApi = {
-  listSessions: () => request<ResearchSession[]>("/api/sessions"),
+  listSessions: (projectId?: string) =>
+    request<ResearchSession[]>(projectId ? `/api/sessions?project_id=${encodeURIComponent(projectId)}` : "/api/sessions"),
 
-  createSession: (title?: string) =>
+  createSession: (title?: string, projectId?: string) =>
     request<ResearchSession>("/api/sessions", {
       method: "POST",
-      body: JSON.stringify({ title: title || "New research session" }),
+      body: JSON.stringify({ title: title || "New research session", project_id: projectId ?? null }),
     }),
 
   deleteSession: (sessionId: string) =>
@@ -129,4 +132,18 @@ export const voiceApi = {
     });
     return result.text;
   },
+};
+
+// ---------- Projects ----------
+
+export const projectsApi = {
+  list: () => request<Project[]>("/api/projects?include_archived=true"),
+  get: (id: string) => request<Project>(`/api/projects/${id}`),
+  create: (input: ProjectInput) =>
+    request<Project>("/api/projects", { method: "POST", body: JSON.stringify(input) }),
+  // Send only the keys you want changed; an explicit `deadline: null` clears the deadline.
+  update: (id: string, patch: Partial<ProjectInput>) =>
+    request<Project>(`/api/projects/${id}`, { method: "PATCH", body: JSON.stringify(patch) }),
+  remove: (id: string) =>
+    request<{ status: string; sessions_deleted: number }>(`/api/projects/${id}`, { method: "DELETE" }),
 };
