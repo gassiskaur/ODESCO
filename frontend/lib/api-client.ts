@@ -12,6 +12,7 @@ import type {
 const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
 
 const TOKEN_KEY = "research_agent_token";
+export const USER_KEY = "research_agent_user";
 
 export function getToken(): string | null {
   if (typeof window === "undefined") return null;
@@ -24,6 +25,16 @@ export function setToken(token: string) {
 
 export function clearToken() {
   localStorage.removeItem(TOKEN_KEY);
+}
+
+/** A 401 on a non-auth route means the stored token is expired or no longer valid
+ *  (e.g. signed with a different JWT_SECRET). Drop it and go to the login page
+ *  instead of leaving the user on a screen where every action fails. */
+function handleSessionExpired() {
+  clearToken();
+  if (typeof window === "undefined") return;
+  localStorage.removeItem(USER_KEY);
+  if (!window.location.pathname.startsWith("/login")) window.location.assign("/login");
 }
 
 class ApiError extends Error {
@@ -43,7 +54,24 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   };
   if (token) headers["Authorization"] = `Bearer ${token}`;
 
-  const res = await fetch(`${API_URL}${path}`, { ...options, headers });
+  let res: Response;
+  try {
+    res = await fetch(`${API_URL}${path}`, { ...options, headers });
+  } catch {
+    // fetch() only rejects when no usable HTTP response came back: the API is down,
+    // the URL is wrong, or the server crashed before replying (a crashed FastAPI
+    // response carries no CORS headers, so the browser reports it the same way).
+    throw new ApiError(
+      0,
+      `Can't reach the API at ${API_URL}. Check that the backend is running; if it is, it hit an error - look at the backend terminal.`
+    );
+  }
+
+  // /api/auth/* returns 401 for wrong credentials, which the login form shows itself.
+  if (res.status === 401 && !path.startsWith("/api/auth/")) {
+    handleSessionExpired();
+    throw new ApiError(401, "Your session expired. Please sign in again.");
+  }
 
   if (!res.ok) {
     let detail = res.statusText;

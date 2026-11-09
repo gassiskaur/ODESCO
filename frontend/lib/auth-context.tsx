@@ -2,7 +2,7 @@
 
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
-import { authApi, clearToken, getToken, setToken } from "./api-client";
+import { authApi, clearToken, getToken, setToken, USER_KEY } from "./api-client";
 import type { UserPublic } from "./types";
 
 interface AuthContextValue {
@@ -15,7 +15,6 @@ interface AuthContextValue {
 
 const AuthContext = createContext<AuthContextValue | undefined>(undefined);
 
-const USER_KEY = "research_agent_user";
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<UserPublic | null>(null);
