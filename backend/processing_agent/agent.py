@@ -6,11 +6,14 @@ ready-to-persist message dict (message_type / content / data).
 from __future__ import annotations
 
 import asyncio
+import logging
+import random
 import time
 import uuid
 
+import httpx
 from google import genai
-from google.genai import types
+from google.genai import errors, types
 
 from config import settings
 from db import collections_collection
@@ -33,8 +36,90 @@ def _get_client() -> genai.Client:
     return _client
 
 
+log = logging.getLogger(__name__)
+
+
 class AgentTimeout(Exception):
     pass
+
+
+class LLMUnavailable(Exception):
+    """The model (and every fallback) kept failing with a transient error."""
+
+
+ATTEMPTS_PER_MODEL = 2   # first try + one retry
+BACKOFF_SECONDS = 1.5    # wait before the retry (jittered)
+
+
+def _is_retryable(exc: Exception) -> bool:
+    """Transient, provider-side failures: worth a retry / a different model.
+
+    5xx (e.g. 503 "high demand") and 429 (rate limit / quota) qualify. Other 4xx
+    (400 bad request, 401/403 bad key, 404 unknown model) are OUR bug: retrying
+    can't help, so they must fail fast and loudly instead of being masked."""
+    if isinstance(exc, errors.ServerError):
+        return True
+    if isinstance(exc, errors.ClientError):
+        return exc.code == 429
+    return isinstance(exc, httpx.TransportError)  # connection reset / DNS blip
+
+
+def _model_chain() -> list[str]:
+    chain = [settings.GEMINI_MODEL]
+    for m in settings.GEMINI_FALLBACK_MODELS:
+        if m not in chain:
+            chain.append(m)
+    return chain
+
+
+class _ResilientChat:
+    """A Gemini chat that survives overload: retry once, then move down the model
+    chain, rebuilding the conversation on the next model from the SDK's history
+    (the SDK only records a turn after a successful reply, so resending the pending
+    message on the new chat can't duplicate it)."""
+
+    def __init__(self, client, models: list[str], config, history):
+        self._client, self._models, self._config = client, models, config
+        self._index = 0
+        self._chat = self._make(history)
+
+    @property
+    def model(self) -> str:
+        return self._models[self._index]
+
+    def _make(self, history):
+        return self._client.chats.create(model=self.model, history=history, config=self._config)
+
+    async def send(self, message, deadline: float):
+        last_exc: Exception | None = None
+        while True:
+            for attempt in range(ATTEMPTS_PER_MODEL):
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise AgentTimeout("LLM call exceeded the time budget") from last_exc
+                try:
+                    return await asyncio.wait_for(
+                        asyncio.to_thread(self._chat.send_message, message), timeout=remaining
+                    )
+                except asyncio.TimeoutError as exc:
+                    raise AgentTimeout("LLM call exceeded the time budget") from exc
+                except Exception as exc:  # noqa: BLE001 - classified below
+                    if not _is_retryable(exc):
+                        if self._index == 0:
+                            raise  # e.g. bad key / bad request on the PRIMARY model: surface it
+                        log.error("Fallback model %s failed with a non-retryable error: %s", self.model, exc)
+                        raise LLMUnavailable("Primary model overloaded and fallback unusable") from last_exc
+                    last_exc = exc
+                    log.warning("Gemini %s failed (%s), attempt %d/%d", self.model, exc, attempt + 1, ATTEMPTS_PER_MODEL)
+                    if attempt + 1 < ATTEMPTS_PER_MODEL:
+                        wait = BACKOFF_SECONDS * random.uniform(0.75, 1.25)
+                        await asyncio.sleep(max(0.0, min(wait, deadline - time.monotonic())))
+
+            if self._index + 1 >= len(self._models):
+                raise LLMUnavailable("All configured models are unavailable") from last_exc
+            self._index += 1
+            log.warning("Falling back to model %s", self.model)
+            self._chat = self._make(self._chat.get_history(curated=True))
 
 
 async def _persist_collection(session_id: str, name: str, papers: list[dict]) -> str:
@@ -82,14 +167,13 @@ async def run_agent(
     tools = [types.Tool(function_declarations=[
         types.FunctionDeclaration(**decl) for decl in TOOL_DECLARATIONS
     ])]
-    chat = client.chats.create(
-        model=settings.GEMINI_MODEL,
-        history=history,
-        config=types.GenerateContentConfig(
-            system_instruction=system_prompt,
-            tools=tools,
-        ),
+    chat = _ResilientChat(
+        client,
+        _model_chain(),
+        types.GenerateContentConfig(system_instruction=system_prompt, tools=tools),
+        history,
     )
+    deadline = start + settings.AGENT_TIMEOUT_SECONDS
 
     last_tool_name: str | None = None
     last_tool_result: dict | None = None
@@ -106,13 +190,7 @@ async def run_agent(
                 "data": {"collection_id": collection_id, "papers": preview_papers},
             }
 
-        try:
-            response = await asyncio.wait_for(
-                asyncio.to_thread(chat.send_message, message_to_send),
-                timeout=settings.AGENT_TIMEOUT_SECONDS,
-            )
-        except asyncio.TimeoutError:
-            raise AgentTimeout("LLM call exceeded timeout")
+        response = await chat.send(message_to_send, deadline)
 
         candidate = response.candidates[0]
         function_calls = [

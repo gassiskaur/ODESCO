@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from auth.dependencies import get_current_user
 from db import collections_collection, messages_collection, projects_collection, sessions_collection
 from models.schemas import MessageCreate, SessionCreate
-from processing_agent.agent import run_agent
+from processing_agent.agent import AgentTimeout, LLMUnavailable, run_agent
 from routes.project_routes import require_project
 from routes.utils import to_object_id
 
@@ -115,6 +115,24 @@ async def post_message(session_id: str, payload: MessageCreate, user: dict = Dep
         agent_result = await run_agent(
             session_id, payload.message, forced_operation=payload.operation, project_context=project_context
         )
+    except LLMUnavailable:
+        logger.warning("LLM unavailable (overloaded) for session %s", session_id)
+        agent_result = {
+            "message_type": "text",
+            "content": (
+                "The AI model is overloaded right now: Google is reporting high demand, and the "
+                "backup model didn't respond either. Your message was saved. Please try again in "
+                "a minute or two."
+            ),
+            "data": {"collection_id": None, "papers": []},
+        }
+    except AgentTimeout:
+        logger.warning("Agent timed out for session %s", session_id)
+        agent_result = {
+            "message_type": "text",
+            "content": "That took longer than the time limit. Try a narrower question, or send it again.",
+            "data": {"collection_id": None, "papers": []},
+        }
     except Exception:
         logger.exception("Agent run failed for session %s", session_id)
         agent_result = {
