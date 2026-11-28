@@ -1,9 +1,10 @@
 """
-Resilience of the Gemini call: retry, model fallback, honest errors.
+Resilience of the Gemini call: per-call timeout, move-to-next-model, honest errors.
 Fake SDK client only: no network, no API key. Run: python -m pytest tests -v --asyncio-mode=auto
 """
 import sys
 import time
+import types
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -15,6 +16,7 @@ from mongomock_motor import AsyncMongoMockClient
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import db as db_module
+from config import settings
 from processing_agent import agent
 from processing_agent.agent import AgentTimeout, LLMUnavailable, _ResilientChat
 
@@ -26,11 +28,13 @@ NOT_FOUND = lambda: errors.ClientError(404, {"error": {"message": "no such model
 
 class FakeChat:
     def __init__(self, model, script, history):
-        self.model, self.script, self.history, self.calls = model, list(script), history, 0
+        self.model, self.script, self.history, self.calls = model, script, history, 0  # script is SHARED per model
 
     def send_message(self, message):
         self.calls += 1
         outcome = self.script.pop(0)
+        if isinstance(outcome, types.FunctionType):   # plain lambdas only; MagicMock replies are values
+            outcome = outcome()
         if isinstance(outcome, Exception):
             raise outcome
         return outcome
@@ -40,7 +44,7 @@ class FakeChat:
 
 
 class FakeClient:
-    """scripts: {model_name: [outcome, ...]}; an outcome is an exception to raise or a value to return."""
+    """scripts: {model: [outcome, ...]}; an outcome is an exception, a value, or a callable producing either."""
     def __init__(self, scripts):
         self.scripts, self.created = scripts, []
         self.chats = MagicMock()
@@ -53,8 +57,10 @@ class FakeClient:
 
 
 @pytest.fixture(autouse=True)
-def no_real_sleep(monkeypatch):
-    monkeypatch.setattr(agent.asyncio, "sleep", AsyncMock())
+def fast(monkeypatch):
+    sleep = AsyncMock()
+    monkeypatch.setattr(agent.asyncio, "sleep", sleep)
+    return sleep
 
 
 def make(scripts, models=("primary", "backup")):
@@ -62,73 +68,102 @@ def make(scripts, models=("primary", "backup")):
     return client, _ResilientChat(client, list(models), config=None, history=["h0"])
 
 
-def far_deadline():
+def far():
     return time.monotonic() + 30
 
 
-# ---------- retry ----------
+# ---------- moving between models ----------
 
-async def test_one_transient_503_is_retried_on_the_same_model():
-    client, chat = make({"primary": [OVERLOADED(), "OK"], "backup": []})
-    assert await chat.send("hi", far_deadline()) == "OK"
-    assert chat.model == "primary" and len(client.created) == 1 and client.created[0].calls == 2
-
-
-async def test_rate_limit_429_is_treated_as_transient():
-    client, chat = make({"primary": [RATE_LIMITED(), "OK"], "backup": []})
-    assert await chat.send("hi", far_deadline()) == "OK"
-
-
-# ---------- fallback ----------
-
-async def test_falls_back_after_primary_keeps_failing_and_carries_history_over():
-    client, chat = make({"primary": [OVERLOADED(), OVERLOADED()], "backup": ["FROM_BACKUP"]})
-    assert await chat.send("hi", far_deadline()) == "FROM_BACKUP"
+async def test_503_moves_straight_to_the_backup_without_retrying_the_overloaded_model():
+    client, chat = make({"primary": [OVERLOADED()], "backup": ["OK"]})
+    assert await chat.send("hi", far()) == "OK"
+    assert client.created[0].calls == 1                      # primary tried exactly once
     assert chat.model == "backup"
-    assert client.created[1].history == ["history-from-primary"]   # conversation rebuilt, not lost
+    assert client.created[-1].history == ["history-from-primary"]   # conversation carried over
 
 
-async def test_later_calls_in_the_same_turn_stay_on_the_working_model():
-    client, chat = make({"primary": [OVERLOADED(), OVERLOADED()], "backup": ["one", "two"]})
-    await chat.send("a", far_deadline())
-    assert await chat.send("b", far_deadline()) == "two"
-    assert len(client.created) == 2   # no flip-flopping back to the overloaded model
+async def test_429_is_treated_as_transient():
+    _, chat = make({"primary": [RATE_LIMITED()], "backup": ["OK"]})
+    assert await chat.send("hi", far()) == "OK"
 
 
-async def test_everything_overloaded_raises_llm_unavailable():
+async def test_second_pass_after_the_whole_chain_failed_once(fast):
+    _, chat = make({"primary": [OVERLOADED(), "RECOVERED"], "backup": [OVERLOADED(), OVERLOADED()]})
+    assert await chat.send("hi", far()) == "RECOVERED"
+    assert fast.await_count == 1                              # one short pause between passes, not between models
+
+
+async def test_everything_down_raises_llm_unavailable():
     _, chat = make({"primary": [OVERLOADED()] * 2, "backup": [OVERLOADED()] * 2})
     with pytest.raises(LLMUnavailable):
-        await chat.send("hi", far_deadline())
+        await chat.send("hi", far())
 
 
-async def test_unusable_fallback_model_is_not_reported_as_a_confusing_404():
-    _, chat = make({"primary": [OVERLOADED()] * 2, "backup": [NOT_FOUND()]})
-    with pytest.raises(LLMUnavailable):
-        await chat.send("hi", far_deadline())
+async def test_later_calls_stay_on_the_model_that_worked():
+    client, chat = make({"primary": [OVERLOADED()], "backup": ["one", "two"]})
+    await chat.send("a", far())
+    assert await chat.send("b", far()) == "two"
+    assert len(client.created) == 2                           # no flip-flopping back to the sick model
 
 
 # ---------- fail fast on OUR errors ----------
 
-async def test_bad_request_on_primary_is_not_retried_or_masked():
-    client, chat = make({"primary": [BAD_REQUEST(), "never"], "backup": []})
+async def test_bad_request_is_not_retried_or_masked():
+    client, chat = make({"primary": [BAD_REQUEST()], "backup": ["never"]})
     with pytest.raises(errors.ClientError):
-        await chat.send("hi", far_deadline())
-    assert client.created[0].calls == 1 and len(client.created) == 1
+        await chat.send("hi", far())
+    assert len(client.created) == 1 and client.created[0].calls == 1
 
 
-async def test_no_fallback_configured_still_ends_cleanly():
+async def test_bad_request_is_still_surfaced_when_already_on_the_backup():
+    _, chat = make({"primary": [OVERLOADED()], "backup": ["fine", BAD_REQUEST()]})
+    await chat.send("a", far())
+    with pytest.raises(errors.ClientError):                   # a real bug must not be disguised as "overloaded"
+        await chat.send("b", far())
+
+
+async def test_unusable_fallback_name_is_skipped_not_fatal():
+    _, chat = make({"primary": [OVERLOADED(), "OK"], "backup": [NOT_FOUND(), NOT_FOUND()]})
+    assert await chat.send("hi", far()) == "OK"
+
+
+async def test_nothing_usable_reports_unavailable_not_a_confusing_404():
+    _, chat = make({"primary": [OVERLOADED()] * 2, "backup": [NOT_FOUND()] * 2})
+    with pytest.raises(LLMUnavailable):
+        await chat.send("hi", far())
+
+
+async def test_single_model_no_fallback_ends_cleanly():
     _, chat = make({"primary": [OVERLOADED()] * 2}, models=("primary",))
     with pytest.raises(LLMUnavailable):
-        await chat.send("hi", far_deadline())
+        await chat.send("hi", far())
 
 
-# ---------- time budget ----------
+# ---------- hangs and the time budget ----------
 
-async def test_expired_deadline_raises_timeout_without_calling_the_model():
+async def test_a_hung_model_is_abandoned_after_the_per_call_timeout(monkeypatch):
+    monkeypatch.setattr(settings, "GEMINI_CALL_TIMEOUT_SECONDS", 0.05)
+    monkeypatch.setattr(agent, "_CALL_GRACE_SECONDS", 0)
+    hang = lambda: (time.sleep(0.4), "too late")[1]
+    _, chat = make({"primary": [hang], "backup": ["OK"]})
+    started = time.monotonic()
+    assert await chat.send("hi", far()) == "OK"
+    assert time.monotonic() - started < 0.35                  # did NOT wait for the hung call to finish
+
+
+async def test_expired_budget_raises_timeout_without_calling_the_model():
     client, chat = make({"primary": ["never"], "backup": []})
     with pytest.raises(AgentTimeout):
         await chat.send("hi", time.monotonic() - 1)
     assert client.created[0].calls == 0
+
+
+def test_client_is_built_with_a_hard_http_timeout():
+    with patch.object(agent.genai, "Client") as ctor:
+        agent._client = None
+        agent._get_client()
+        agent._client = None
+    assert ctor.call_args.kwargs["http_options"].timeout == int(settings.GEMINI_CALL_TIMEOUT_SECONDS * 1000)
 
 
 # ---------- the real endpoint, end to end ----------
@@ -161,22 +196,26 @@ def reply(text):
     return resp
 
 
-async def test_endpoint_answers_normally_when_primary_503s_and_backup_works(api):
+def _models():
+    chain = agent._model_chain()
+    return chain[0], chain[1]
+
+
+async def test_endpoint_answers_normally_when_the_primary_503s(api):
     h, sid = await _login_and_thread(api)
-    client = FakeClient({"gemini-flash-latest": [OVERLOADED(), OVERLOADED()],
-                         "gemini-flash-lite-latest": [reply("Answer from the backup model.")]})
+    primary, backup = _models()
+    client = FakeClient({primary: [OVERLOADED()], backup: [reply("Answer from the backup model.")]})
     with patch("processing_agent.agent._get_client", return_value=client):
         r = await api.post(f"/api/sessions/{sid}/messages", json={"message": "hi", "operation": "auto"}, headers=h)
-    assert r.status_code == 200
-    assert r.json()["content"] == "Answer from the backup model."
+    assert r.status_code == 200 and r.json()["content"] == "Answer from the backup model."
 
 
 async def test_endpoint_explains_overload_instead_of_a_generic_error(api):
     h, sid = await _login_and_thread(api)
-    client = FakeClient({"gemini-flash-latest": [OVERLOADED()] * 2, "gemini-flash-lite-latest": [OVERLOADED()] * 2})
+    primary, backup = _models()
+    client = FakeClient({primary: [OVERLOADED()] * 2, backup: [OVERLOADED()] * 2})
     with patch("processing_agent.agent._get_client", return_value=client):
         r = await api.post(f"/api/sessions/{sid}/messages", json={"message": "hi", "operation": "auto"}, headers=h)
-    assert r.status_code == 200
     body = r.json()["content"]
-    assert "overloaded" in body and "try again" in body.lower()
-    assert "API key" not in body                     # the old generic text blamed the key; that'd mislead here
+    assert r.status_code == 200 and "overloaded" in body and "try again" in body.lower()
+    assert "API key" not in body

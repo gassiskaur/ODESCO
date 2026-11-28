@@ -32,7 +32,12 @@ _client: genai.Client | None = None
 def _get_client() -> genai.Client:
     global _client
     if _client is None:
-        _client = genai.Client(api_key=settings.GEMINI_API_KEY)
+        # The SDK has no timeout by default, so an overloaded model can hold a request open
+        # for a very long time before answering 503. Cap every call.
+        _client = genai.Client(
+            api_key=settings.GEMINI_API_KEY,
+            http_options=types.HttpOptions(timeout=int(settings.GEMINI_CALL_TIMEOUT_SECONDS * 1000)),
+        )
     return _client
 
 
@@ -47,21 +52,22 @@ class LLMUnavailable(Exception):
     """The model (and every fallback) kept failing with a transient error."""
 
 
-ATTEMPTS_PER_MODEL = 2   # first try + one retry
-BACKOFF_SECONDS = 1.5    # wait before the retry (jittered)
+PASSES = 2               # walk the whole model chain at most twice
+BACKOFF_SECONDS = 1.5    # pause between passes (jittered)
+_CALL_GRACE_SECONDS = 5  # extra time on top of the HTTP timeout before we abandon the worker thread
 
 
 def _is_retryable(exc: Exception) -> bool:
-    """Transient, provider-side failures: worth a retry / a different model.
+    """Transient, provider-side failures: worth trying another model for.
 
-    5xx (e.g. 503 "high demand") and 429 (rate limit / quota) qualify. Other 4xx
-    (400 bad request, 401/403 bad key, 404 unknown model) are OUR bug: retrying
-    can't help, so they must fail fast and loudly instead of being masked."""
+    5xx (e.g. 503 "high demand"), 429 (rate limit / quota) and network timeouts qualify.
+    Other 4xx (400 bad request, 401/403 bad key, 404 unknown model) are OUR bug: another
+    attempt can't fix them, so they fail fast and loudly instead of being masked."""
     if isinstance(exc, errors.ServerError):
         return True
     if isinstance(exc, errors.ClientError):
         return exc.code == 429
-    return isinstance(exc, httpx.TransportError)  # connection reset / DNS blip
+    return isinstance(exc, httpx.TransportError)  # includes read/connect timeouts
 
 
 def _model_chain() -> list[str]:
@@ -73,10 +79,14 @@ def _model_chain() -> list[str]:
 
 
 class _ResilientChat:
-    """A Gemini chat that survives overload: retry once, then move down the model
-    chain, rebuilding the conversation on the next model from the SDK's history
-    (the SDK only records a turn after a successful reply, so resending the pending
-    message on the new chat can't duplicate it)."""
+    """A Gemini chat that survives an overloaded model.
+
+    An overloaded model usually STAYS overloaded for minutes, so retrying it is mostly
+    wasted time. Instead each failure moves straight to the next model in the chain,
+    rebuilding the conversation from the SDK's history (the SDK only records a turn after
+    a successful reply, so resending the pending message can't duplicate it). Only after a
+    whole pass fails do we pause briefly and try the chain once more. Everything is bounded
+    by the caller's deadline, and the model that last worked is kept for later calls."""
 
     def __init__(self, client, models: list[str], config, history):
         self._client, self._models, self._config = client, models, config
@@ -90,36 +100,40 @@ class _ResilientChat:
     def _make(self, history):
         return self._client.chats.create(model=self.model, history=history, config=self._config)
 
+    def _switch_to(self, index: int):
+        history = self._chat.get_history(curated=True)
+        self._index = index
+        self._chat = self._make(history)
+
     async def send(self, message, deadline: float):
         last_exc: Exception | None = None
-        while True:
-            for attempt in range(ATTEMPTS_PER_MODEL):
+        for pass_no in range(PASSES):
+            for step in range(len(self._models)):
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
                     raise AgentTimeout("LLM call exceeded the time budget") from last_exc
+                if pass_no or step:  # not the very first attempt: move to the next model
+                    self._switch_to((self._index + (1 if step else 0)) % len(self._models))
+                per_call = min(remaining, settings.GEMINI_CALL_TIMEOUT_SECONDS + _CALL_GRACE_SECONDS)
                 try:
-                    return await asyncio.wait_for(
-                        asyncio.to_thread(self._chat.send_message, message), timeout=remaining
-                    )
+                    return await asyncio.wait_for(asyncio.to_thread(self._chat.send_message, message), timeout=per_call)
                 except asyncio.TimeoutError as exc:
-                    raise AgentTimeout("LLM call exceeded the time budget") from exc
+                    if time.monotonic() >= deadline - 0.01:
+                        raise AgentTimeout("LLM call exceeded the time budget") from exc
+                    last_exc = exc  # the model hung: treat like any transient failure
+                    log.warning("Gemini %s timed out after %.0fs", self.model, per_call)
                 except Exception as exc:  # noqa: BLE001 - classified below
                     if not _is_retryable(exc):
-                        if self._index == 0:
-                            raise  # e.g. bad key / bad request on the PRIMARY model: surface it
-                        log.error("Fallback model %s failed with a non-retryable error: %s", self.model, exc)
-                        raise LLMUnavailable("Primary model overloaded and fallback unusable") from last_exc
+                        if pass_no == 0 and step == 0:
+                            raise  # first attempt of this call hit OUR bug (bad key / bad request): surface it
+                        log.error("Model %s failed with a non-retryable error, skipping it: %s", self.model, exc)
+                    else:
+                        log.warning("Gemini %s failed (%s)", self.model, exc)
                     last_exc = exc
-                    log.warning("Gemini %s failed (%s), attempt %d/%d", self.model, exc, attempt + 1, ATTEMPTS_PER_MODEL)
-                    if attempt + 1 < ATTEMPTS_PER_MODEL:
-                        wait = BACKOFF_SECONDS * random.uniform(0.75, 1.25)
-                        await asyncio.sleep(max(0.0, min(wait, deadline - time.monotonic())))
-
-            if self._index + 1 >= len(self._models):
-                raise LLMUnavailable("All configured models are unavailable") from last_exc
-            self._index += 1
-            log.warning("Falling back to model %s", self.model)
-            self._chat = self._make(self._chat.get_history(curated=True))
+            if pass_no + 1 < PASSES:
+                wait = BACKOFF_SECONDS * random.uniform(0.75, 1.25)
+                await asyncio.sleep(max(0.0, min(wait, deadline - time.monotonic())))
+        raise LLMUnavailable("All configured models are unavailable") from last_exc
 
 
 async def _persist_collection(session_id: str, name: str, papers: list[dict]) -> str:

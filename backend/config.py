@@ -26,15 +26,17 @@ class Settings:
 
     # --- Gemini / Gemma (same Gemini API, same client, just a different model string) ---
     GEMINI_API_KEY: str = os.getenv("GEMINI_API_KEY", "")
-    GEMINI_MODEL: str = os.getenv("GEMINI_MODEL", "gemini-flash-latest")
+    GEMINI_MODEL: str = os.getenv("GEMINI_MODEL", "gemini-flash-lite-latest")
     # Tried in order when the primary model is overloaded (503) or rate-limited (429).
     # Comma-separated in .env; set GEMINI_FALLBACK_MODELS= (empty) to disable fallback.
     GEMINI_FALLBACK_MODELS: list[str] = [
-        m.strip() for m in os.getenv("GEMINI_FALLBACK_MODELS", "gemini-flash-lite-latest").split(",") if m.strip()
+        m.strip() for m in os.getenv("GEMINI_FALLBACK_MODELS", "gemini-flash-latest").split(",") if m.strip()
     ]
 
     # --- Agent loop bounds (master prompt §12.9) ---
     AGENT_MAX_ITERATIONS: int = 8
+    # Hard cap on ONE Gemini HTTP call (the SDK default is no timeout at all)
+    GEMINI_CALL_TIMEOUT_SECONDS: float = float(os.getenv("GEMINI_CALL_TIMEOUT_SECONDS", "25"))
     AGENT_TIMEOUT_SECONDS: int = 60  # includes retry waits and a fallback-model attempt
 
     # --- Search cost policy (master prompt §12.10) ---
