@@ -143,7 +143,6 @@ async def test_single_model_no_fallback_ends_cleanly():
 
 async def test_a_hung_model_is_abandoned_after_the_per_call_timeout(monkeypatch):
     monkeypatch.setattr(settings, "GEMINI_CALL_TIMEOUT_SECONDS", 0.05)
-    monkeypatch.setattr(agent, "_CALL_GRACE_SECONDS", 0)
     hang = lambda: (time.sleep(0.4), "too late")[1]
     _, chat = make({"primary": [hang], "backup": ["OK"]})
     started = time.monotonic()
@@ -158,12 +157,50 @@ async def test_expired_budget_raises_timeout_without_calling_the_model():
     assert client.created[0].calls == 0
 
 
-def test_client_is_built_with_a_hard_http_timeout():
+def test_http_timeout_is_a_generous_backstop_because_the_sdk_sends_it_to_google_as_a_deadline():
+    # The SDK copies this into an X-Server-Timeout header (a deadline imposed on Google).
+    # A tight value made Google answer 504 DEADLINE_EXCEEDED; it must stay well above our own caps.
     with patch.object(agent.genai, "Client") as ctor:
         agent._client = None
         agent._get_client()
         agent._client = None
-    assert ctor.call_args.kwargs["http_options"].timeout == int(settings.GEMINI_CALL_TIMEOUT_SECONDS * 1000)
+    timeout_ms = ctor.call_args.kwargs["http_options"].timeout
+    assert timeout_ms == int(agent._HTTP_BACKSTOP_SECONDS * 1000)
+    assert timeout_ms > 4 * settings.GEMINI_CALL_TIMEOUT_SECONDS * 1000
+    assert timeout_ms > settings.AGENT_TIMEOUT_SECONDS * 1000
+
+
+async def test_the_last_model_is_not_cut_short_by_the_per_call_cap(monkeypatch):
+    monkeypatch.setattr(settings, "GEMINI_CALL_TIMEOUT_SECONDS", 0.05)
+    hang = lambda: (time.sleep(0.4), "too late")[1]
+    slow_but_fine = lambda: (time.sleep(0.2), "OK")[1]       # 4x the cap, still inside the turn budget
+    _, chat = make({"primary": [hang], "backup": [slow_but_fine]})
+    assert await chat.send("hi", far()) == "OK"
+
+
+async def test_a_single_configured_model_gets_the_whole_budget(monkeypatch):
+    monkeypatch.setattr(settings, "GEMINI_CALL_TIMEOUT_SECONDS", 0.05)
+    slow_but_fine = lambda: (time.sleep(0.2), "OK")[1]
+    _, chat = make({"only": [slow_but_fine]}, models=("only",))
+    assert await chat.send("hi", far()) == "OK"
+
+
+def test_chain_never_collapses_to_one_model_when_gemini_model_is_flash(monkeypatch):
+    # The real-world trap: .env pins GEMINI_MODEL=gemini-flash-latest and the default fallback
+    # list also contains it. De-duplication left a single model, i.e. no fallback at all.
+    monkeypatch.setattr(settings, "GEMINI_MODEL", "gemini-flash-latest")
+    monkeypatch.setattr(settings, "GEMINI_FALLBACK_MODELS", ["gemini-flash-lite-latest", "gemini-flash-latest"])
+    assert agent._model_chain() == ["gemini-flash-latest", "gemini-flash-lite-latest"]
+    monkeypatch.setattr(settings, "GEMINI_MODEL", "gemini-flash-lite-latest")
+    assert agent._model_chain() == ["gemini-flash-lite-latest", "gemini-flash-latest"]
+
+
+def test_model_list_parsing_distinguishes_unset_from_empty():
+    from config import _parse_models
+    default = ["a", "b"]
+    assert _parse_models(None, default) == ["a", "b"]          # variable not set -> default chain
+    assert _parse_models("", default) == []                    # set but empty -> fallback disabled on purpose
+    assert _parse_models(" x , y ,, ", default) == ["x", "y"]  # whitespace / trailing commas tolerated
 
 
 # ---------- the real endpoint, end to end ----------

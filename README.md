@@ -32,17 +32,19 @@ Backend and frontend both build/import cleanly.
 ```
 backend/
   auth/                 # JWT issuance, get_current_user dependency
+    __pycache__
+    __init__.py
+    auth_rotes.py
+    dependencies.py
   models/                # MongoDB document schemas (sessions, messages, collections, users)
-  processing_agent/     # Gemini function-calling loop + tool implementations
-    services/
-      openalex_service.py   # OpenAlex HTTP client, filter builder, normalization
-      voice_service.py       # faster-whisper transcription (local, no external API)
-  routes/
-    research_routes.py  # POST /api/sessions/{id}/messages — main chat/agent endpoint
-    voice_routes.py      # POST /api/transcribe — audio → text
-  config.py             # Settings (env-driven)
-  db.py                  # Motor client / Mongo connection
-  main.py                 # FastAPI app entrypoint, router registration
+    __pycache__
+    processing_agent/     # Gemini function-calling loop + tool implementations
+      agent.py
+    __init__.py
+    paper.py
+    project.py
+    schemas.py
+    
 
 frontend/
   app/                   # Next.js App Router pages (/, /login, /register, /sessions/[id])

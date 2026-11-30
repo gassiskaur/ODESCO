@@ -1,6 +1,6 @@
 "use client";
 
-import { use, useEffect, useState } from "react";
+import { use, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { AuthGuard } from "@/components/common/AuthGuard";
@@ -12,18 +12,27 @@ function OpenProject({ projectId }: { projectId: string }) {
   const router = useRouter();
   const [failed, setFailed] = useState(false);
 
+  // Run once per project id. React strict mode (and a double click) runs this effect twice; the
+  // old `cancelled` flag only guarded the redirect, NOT the createSession POST, so an empty
+  // project got two threads. We deliberately do not cancel on cleanup either: the first run must
+  // be allowed to finish and navigate, because the guarded second run does nothing.
+  const startedFor = useRef<string | null>(null);
+
   useEffect(() => {
-    let cancelled = false;
+    if (startedFor.current === projectId) return;
+    startedFor.current = projectId;
     (async () => {
       try {
         const threads = await researchApi.listSessions(projectId);
         const target = threads[0] ?? (await researchApi.createSession("New thread", projectId));
-        if (!cancelled) router.replace(`/projects/${projectId}/sessions/${target.id}`);
+        // Don't hijack the user if they already navigated elsewhere while we were working.
+        if (window.location.pathname === `/projects/${projectId}`) {
+          router.replace(`/projects/${projectId}/sessions/${target.id}`);
+        }
       } catch {
-        if (!cancelled) setFailed(true);
+        setFailed(true);
       }
     })();
-    return () => { cancelled = true; };
   }, [projectId, router]);
 
   if (failed) {

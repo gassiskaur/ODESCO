@@ -32,12 +32,17 @@ _client: genai.Client | None = None
 def _get_client() -> genai.Client:
     global _client
     if _client is None:
-        # The SDK has no timeout by default, so an overloaded model can hold a request open
-        # for a very long time before answering 503. Cap every call.
+        # IMPORTANT: the SDK turns this timeout into an X-Server-Timeout header, i.e. a DEADLINE
+        # IMPOSED ON GOOGLE ("504 DEADLINE_EXCEEDED"). So it must be generous: the real,
+        # tighter limits are enforced client-side in _ResilientChat.send via asyncio.wait_for.
         _client = genai.Client(
             api_key=settings.GEMINI_API_KEY,
-            http_options=types.HttpOptions(timeout=int(settings.GEMINI_CALL_TIMEOUT_SECONDS * 1000)),
+            http_options=types.HttpOptions(timeout=int(_HTTP_BACKSTOP_SECONDS * 1000)),
         )
+        chain = _model_chain()
+        log.info("Gemini model chain: %s", " -> ".join(chain))
+        if len(chain) < 2:
+            log.warning("Only ONE Gemini model is configured: there is no fallback if it is overloaded.")
     return _client
 
 
@@ -54,7 +59,7 @@ class LLMUnavailable(Exception):
 
 PASSES = 2               # walk the whole model chain at most twice
 BACKOFF_SECONDS = 1.5    # pause between passes (jittered)
-_CALL_GRACE_SECONDS = 5  # extra time on top of the HTTP timeout before we abandon the worker thread
+_HTTP_BACKSTOP_SECONDS = 120  # only stops a worker thread living forever; see _get_client
 
 
 def _is_retryable(exc: Exception) -> bool:
@@ -114,21 +119,28 @@ class _ResilientChat:
                     raise AgentTimeout("LLM call exceeded the time budget") from last_exc
                 if pass_no or step:  # not the very first attempt: move to the next model
                     self._switch_to((self._index + (1 if step else 0)) % len(self._models))
-                per_call = min(remaining, settings.GEMINI_CALL_TIMEOUT_SECONDS + _CALL_GRACE_SECONDS)
+                # Every model but the last is capped so a hung one can't eat the budget; the LAST
+                # model gets everything that's left (a slow answer beats no answer).
+                is_last = step == len(self._models) - 1
+                per_call = remaining if is_last else min(remaining, settings.GEMINI_CALL_TIMEOUT_SECONDS)
+                t0 = time.monotonic()
                 try:
-                    return await asyncio.wait_for(asyncio.to_thread(self._chat.send_message, message), timeout=per_call)
+                    result = await asyncio.wait_for(asyncio.to_thread(self._chat.send_message, message), timeout=per_call)
+                    log.info("Gemini %s ok in %.1fs", self.model, time.monotonic() - t0)
+                    return result
                 except asyncio.TimeoutError as exc:
                     if time.monotonic() >= deadline - 0.01:
                         raise AgentTimeout("LLM call exceeded the time budget") from exc
-                    last_exc = exc  # the model hung: treat like any transient failure
-                    log.warning("Gemini %s timed out after %.0fs", self.model, per_call)
+                    last_exc = exc  # the model was too slow: treat like any transient failure
+                    log.warning("Gemini %s gave no answer within %.0fs, moving on", self.model, per_call)
                 except Exception as exc:  # noqa: BLE001 - classified below
+                    took = time.monotonic() - t0
                     if not _is_retryable(exc):
                         if pass_no == 0 and step == 0:
                             raise  # first attempt of this call hit OUR bug (bad key / bad request): surface it
-                        log.error("Model %s failed with a non-retryable error, skipping it: %s", self.model, exc)
+                        log.error("Model %s failed after %.1fs with a non-retryable error, skipping it: %s", self.model, took, exc)
                     else:
-                        log.warning("Gemini %s failed (%s)", self.model, exc)
+                        log.warning("Gemini %s failed after %.1fs (%s)", self.model, took, exc)
                     last_exc = exc
             if pass_no + 1 < PASSES:
                 wait = BACKOFF_SECONDS * random.uniform(0.75, 1.25)
