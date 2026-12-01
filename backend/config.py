@@ -32,13 +32,16 @@ class Settings:
 
     # --- Gemini / Gemma (same Gemini API, same client, just a different model string) ---
     GEMINI_API_KEY: str = os.getenv("GEMINI_API_KEY", "")
-    GEMINI_MODEL: str = os.getenv("GEMINI_MODEL", "gemini-flash-lite-latest")
-    # Tried in order when the primary model is overloaded (503) or rate-limited (429).
-    # Comma-separated in .env; set GEMINI_FALLBACK_MODELS= (empty) to disable fallback.
+
+    GEMINI_MODEL: str = os.getenv(
+    "GEMINI_MODEL",
+    "gemini-3.1-flash-lite"
+    )
+
     GEMINI_FALLBACK_MODELS: list[str] = _parse_models(
     os.getenv("GEMINI_FALLBACK_MODELS"),
     ["gemini-flash-latest"]
-)
+    )
 
     # --- Agent loop bounds (master prompt §12.9) ---
     AGENT_MAX_ITERATIONS: int = 8
