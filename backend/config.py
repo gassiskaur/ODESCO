@@ -7,6 +7,12 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
+def _parse_models(value, default):
+    if value is None:
+        return default.copy()
+
+    return [m.strip() for m in value.split(",") if m.strip()]
+
 
 class Settings:
     # --- Mongo ---
@@ -29,9 +35,10 @@ class Settings:
     GEMINI_MODEL: str = os.getenv("GEMINI_MODEL", "gemini-flash-lite-latest")
     # Tried in order when the primary model is overloaded (503) or rate-limited (429).
     # Comma-separated in .env; set GEMINI_FALLBACK_MODELS= (empty) to disable fallback.
-    GEMINI_FALLBACK_MODELS: list[str] = [
-        m.strip() for m in os.getenv("GEMINI_FALLBACK_MODELS", "gemini-flash-latest").split(",") if m.strip()
-    ]
+    GEMINI_FALLBACK_MODELS: list[str] = _parse_models(
+    os.getenv("GEMINI_FALLBACK_MODELS"),
+    ["gemini-flash-latest"]
+)
 
     # --- Agent loop bounds (master prompt §12.9) ---
     AGENT_MAX_ITERATIONS: int = 8
