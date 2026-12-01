@@ -10,4 +10,5 @@ python-dotenv
 httpx
 google-genai
 faster-whisper
+av==18.1.0
 python-multipart
